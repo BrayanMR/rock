@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "296552022918",
+    "project_id": "rocky-32638",
+    "storage_bucket": "rocky-32638.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:296552022918:android:21c6250281a588788c6207",
+        "android_client_info": {
+          "package_name": "com.example.rock"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDEhUIn0yV8paSC94dhyV-0T5nehrgRQM8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
