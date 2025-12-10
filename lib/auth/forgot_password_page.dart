@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class ForgotPasswordPage extends StatefulWidget {
   const ForgotPasswordPage({super.key});
@@ -21,38 +22,78 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
   Future<void> _resetPassword() async {
     if (_formKey.currentState!.validate()) {
+      final email = _emailController.text.trim();
       setState(() {
         _isLoading = true;
       });
 
-      // Simular envío de email (aquí implementarías Firebase Auth)
-      await Future.delayed(const Duration(seconds: 2));
+      try {
+        await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
 
-      setState(() {
-        _isLoading = false;
-      });
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Se ha enviado un enlace de recuperación a ${_emailController.text}',
-              style: GoogleFonts.poppins(),
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Se ha enviado un enlace de recuperación a $email',
+                style: GoogleFonts.poppins(),
+              ),
+              backgroundColor: const Color(0xFFE0F038),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
-            backgroundColor: const Color(0xFFE0F038),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        );
+          );
 
-        // Regresar a la página anterior después de mostrar el mensaje
-        Future.delayed(const Duration(seconds: 2), () {
-          if (mounted) {
-            Navigator.of(context).pop();
-          }
-        });
+          // Regresar a la página anterior después de mostrar el mensaje
+          Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) {
+              Navigator.of(context).pop();
+            }
+          });
+        }
+      } on FirebaseAuthException catch (e) {
+        String message =
+            e.message ?? 'Error enviando el correo de recuperación.';
+        if (e.code == 'user-not-found') {
+          message = 'No existe una cuenta registrada con ese correo.';
+        } else if (e.code == 'invalid-email') {
+          message = 'El correo proporcionado no es válido.';
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(message, style: GoogleFonts.poppins()),
+              backgroundColor: Colors.redAccent,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Error inesperado: $e',
+                style: GoogleFonts.poppins(),
+              ),
+              backgroundColor: Colors.redAccent,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+        }
       }
     }
   }

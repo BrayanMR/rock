@@ -32,20 +32,23 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
   bool _lidera = false;
   bool _isLoading = false;
 
+  // Control de tiempo para evitar clonaciones - solo 1 vez cada 5 segundos
+  DateTime? _lastSubmitTime;
+
   final List<String> _ministerios = [
-    'PS Yair y Betty',
-    'PS Juan y Sonia',
-    'PS Arvey y Jeimy',
-    'Jaime y Michel',
-    'Meyer y Liseth',
-    'Yesid y Jaqueline',
-    'Víctor y Ruth',
-    'Felipe y Estefanía',
-    'Hernán y Leidy',
-    'David y Andrea',
-    'Nicolás y Carolina',
-    'Miguel y Erika',
-    'Deivyd y Julieth',
+    'PS YAIR Y BETTY',
+    'PS. JUAN Y SONIA',
+    'PS ARVEY Y JEIMY',
+    'JAIME Y MICHEL',
+    'MEYER Y LIZETH',
+    'YESID Y JAQUELINE',
+    'VICTOR Y RUTH',
+    'FELIPE Y ESTEFANIA',
+    'HERNAN Y LEIDY',
+    'DAVID Y ANDREA',
+    'NICOLAS Y CAROLINA',
+    'MIGUEL Y ERIKA',
+    'DEIVID  Y JULIETH',
   ];
 
   final List<String> _lideres = [
@@ -117,6 +120,7 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
     'MARGALIDA QUINTANA',
     'MARIA FERNANDA CASTILLO',
     'MARY LUZ OBANDO',
+    'MARCELA BARON',
     'MATEO HOLGUIN',
     'MATEO NONTOA',
     'MAURO PARDO',
@@ -150,7 +154,80 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
     'YERSON CASTANEDA',
     'YESID Y JAQUELINE',
     'ZULY ORTEGON',
-  ]; // Método para mostrar el selector de fecha
+  ];
+
+  // Mapa de líderes por ministerio
+  final Map<String, List<String>> _lideresPorMinisterio = {
+    'FELIPE Y ESTEFANIA': [
+      'NICOLAS CASTILLO',
+      'PAOLA SUA',
+      'SANDRA CASTILLO',
+      'YEIMY VELAZQUEZ',
+      'JOHANA BORJA',
+      'MARGALIDA QUINTANA',
+    ],
+    'JAIME Y MICHEL': [
+      'LUIS TORRES',
+      'CAMILA BOCACHICA',
+      'JULIAN TIRIA',
+      'NORVEY GONZALEZ',
+      'LILIANA FORERO',
+      'PAULA PACHECO',
+      'VALENTINA TORRES',
+    ],
+    'NICOLAS Y CAROLINA': [
+      'ANDRES RODRIGUEZ',
+      'EDWIN PEREZ',
+      'CAMILA GONZALEZ',
+      'LAURA MANCERA',
+      'ANDREW',
+    ],
+    'MEYER Y LIZETH': [
+      'MARCELA BARON',
+      'JUAN FELIPE PINZON',
+      'HELEN BAZURTO',
+      'ANGIE BARBOSA',
+    ],
+    'HERNAN Y LEIDY': ['JOSE CASTIBLANCO', 'NATALIA GUZMAN'],
+    'PS ARVEY Y JEIMY': [
+      'JONATHAN CAEZ',
+      'KATHERINE MUNOZ',
+      'LILIANA SARAZA',
+      'JULIAN ORTIZ',
+      'ANDRES BERMUDEZ',
+      'ALEJANDRA RAMIREZ',
+      'ANDREA SIERRA',
+      'DANIELA GARCIA',
+      'DAVID BORRERO',
+      'CAMILO PRADA',
+      'TATIANA MARTINEZ',
+      'TATIANA BURGOS',
+      'JEIMY CALDERON',
+      'SAMANTHA GUTIERREZ VARGAS',
+      'ANGIE VANESSA GAONA GALIANO',
+      'JESUS EDUARDO QUINTERO',
+    ],
+    'MIGUEL Y ERIKA': ['JUAN NARVAEZ', 'LORENA QUEVEDO'],
+    'VICTOR Y RUTH': [
+      'LEIDY PEREZ',
+      'MAURO PARDO',
+      'GABRIELA PRECIADO',
+      'LILIANA LOZANO',
+      'SEBASTIAN MARROQUIN',
+      'HAMILTON ALDANA',
+      'VIVIAN IZQUIERDO',
+    ],
+  };
+
+  // Función para obtener los líderes del ministerio seleccionado
+  List<String> _obtenerLideresDelMinisterio(String? ministerio) {
+    if (ministerio == null || !_lideresPorMinisterio.containsKey(ministerio)) {
+      return _lideres; // Retornar todos los líderes si no hay ministerio específico
+    }
+    return _lideresPorMinisterio[ministerio]!;
+  }
+
+  // Método para mostrar el selector de fecha
   Future<void> _selectDate(BuildContext context) async {
     final DateTime? picked = await showDatePicker(
       context: context,
@@ -330,7 +407,7 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
                 _buildDropdownField(
                   'Líder Directo',
                   _selectedLiderDirecto,
-                  _lideres,
+                  _obtenerLideresDelMinisterio(_selectedMinisterio),
                   (value) {
                     setState(() {
                       _selectedLiderDirecto = value;
@@ -365,6 +442,8 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
                   (value) {
                     setState(() {
                       _selectedMinisterio = value;
+                      _selectedLiderDirecto =
+                          null; // Resetear líder cuando cambia ministerio
                     });
                   },
                   Icons.church,
@@ -953,6 +1032,17 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
   }
 
   Future<void> _guardarRoca() async {
+    // Control de tiempo: solo permitir 1 vez cada 5 segundos
+    final now = DateTime.now();
+    if (_lastSubmitTime != null &&
+        now.difference(_lastSubmitTime!).inSeconds < 5) {
+      CustomAlerts.showError(
+        context,
+        'Espera ${5 - now.difference(_lastSubmitTime!).inSeconds} segundos antes de crear otra roca',
+      );
+      return;
+    }
+
     // Validar formulario
     if (!_formKey.currentState!.validate()) {
       return;
@@ -971,6 +1061,9 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
       return;
     }
 
+    // Marcar tiempo del último intento
+    _lastSubmitTime = now;
+
     setState(() {
       _isLoading = true;
     });
@@ -980,13 +1073,13 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
       DocumentReference docRef = _firestore.collection('users').doc();
       String uid = docRef.id;
 
-      // Crear la nueva roca con datos completos
+      // Crear la nuevo roca con datos completos
       Map<String, dynamic> nuevaRoca = {
         'uid': uid,
-        'nombre': _nombreController.text.trim(),
-        'apellido': _apellidoController.text.trim(),
+        'nombre': _nombreController.text.trim().toUpperCase(),
+        'apellido': _apellidoController.text.trim().toUpperCase(),
         'nombreCompleto':
-            '${_nombreController.text.trim()} ${_apellidoController.text.trim()}',
+            '${_nombreController.text.trim().toUpperCase()} ${_apellidoController.text.trim().toUpperCase()}',
         'documento': _documentoController.text.trim(),
         'liderDirecto': _selectedLiderDirecto ?? '',
         'fechaNacimiento': _fechaNacimientoController.text.trim(),
@@ -1013,10 +1106,8 @@ class _AnadirRocaPageState extends State<AnadirRocaPage> {
       await docRef.set(nuevaRoca);
 
       if (mounted) {
-        CustomAlerts.showSuccess(context, 'Roca creada exitosamente');
-
-        // Regresar inmediatamente sin esperar
-        Navigator.pop(context, true); // Regresar indicando éxito
+        // Salir inmediatamente y notificar que se creó la roca para refrescar la lista
+        Navigator.pop(context, true);
       }
     } catch (e) {
       print('Error creando roca: $e');

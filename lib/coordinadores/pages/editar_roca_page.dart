@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../widgets/custom_alerts.dart';
+import 'rocas_coordinador_page.dart';
 
 class EditarRocaPage extends StatefulWidget {
   final Map<String, dynamic> roca;
@@ -28,23 +29,23 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
   String? _selectedLiderDirecto;
 
   // Predefined lists
-  List<String> _ministerios = [
-    'PS Yair y Betty',
-    'PS Juan y Sonia',
-    'PS Arvey y Jeimy',
-    'Jaime y Michel',
-    'Meyer y Liseth',
-    'Yesid y Jaqueline',
-    'Víctor y Ruth',
-    'Felipe y Estefanía',
-    'Hernán y Leidy',
-    'David y Andrea',
-    'Nicolás y Carolina',
-    'Miguel y Erika',
-    'Deivyd y Julieth',
+  final List<String> _ministerios = [
+    'PS JAIR Y BETTY',
+    'PS. JUAN Y SONIA',
+    'PS ARVEY Y JEIMY',
+    'JAIME Y MICHEL',
+    'MEYER Y LIZETH',
+    'YESID Y JAQUELINE',
+    'VICTOR Y RUTH',
+    'FELIPE Y ESTEFANIA',
+    'HERNAN Y LEIDY',
+    'DAVID Y ANDREA',
+    'NICOLAS Y CAROLINA',
+    'MIGUEL Y ERIKA',
+    'DEIVID  Y JULIETH',
   ];
 
-  List<String> _lideres = [
+  final List<String> _lideres = [
     'ALEJANDRA AGUILAR',
     'ALEJANDRA MARTINEZ',
     'ALEJANDRA RAMIREZ',
@@ -116,6 +117,7 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
     'MATEO HOLGUIN',
     'MATEO NONTOA',
     'MAURO PARDO',
+    'MARCELA BARON',
     'NANCY GRANADOS',
     'NANCY ROMERO',
     'NATALIA GUZMAN',
@@ -218,8 +220,8 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
 
       // Actualizar documento en Firebase
       await _firestore.collection('users').doc(uid).update({
-        'nombre': nombreController.text.trim(),
-        'apellido': apellidoController.text.trim(),
+        'nombre': nombreController.text.trim().toUpperCase(),
+        'apellido': apellidoController.text.trim().toUpperCase(),
         'documento': documentoController.text.trim(),
         'liderDirecto': _selectedLiderDirecto ?? '',
         'fechaNacimiento': fechaNacimientoController.text.trim(),
@@ -236,10 +238,9 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
 
         // Esperar un momento y regresar
         await Future.delayed(const Duration(seconds: 1));
-        Navigator.pop(
-          context,
-          true,
-        ); // Enviar true para indicar que se actualizó
+        // Enviar true para indicar que se actualizó
+        Navigator.of(context).pop();
+        Navigator.of(context).pop(true);
       }
     } catch (e) {
       print('Error actualizando roca: $e');
@@ -285,10 +286,9 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
       if (mounted) {
         CustomAlerts.showSuccess(context, 'Roca eliminada correctamente');
 
-        // Esperar un momento y regresar
+        // Aqui el navigator regresa a la primera raiz
         await Future.delayed(const Duration(seconds: 1));
-        Navigator.pop(context, true); // Regresar de editar
-        Navigator.pop(context, true); // Regresar de perfil
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
     } catch (e) {
       print('Error eliminando roca: $e');
@@ -764,7 +764,7 @@ class _EditarRocaPageState extends State<EditarRocaPage> {
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop(); // Cerrar el diálogo
+                Navigator.pop(context, true); // Cerrar el diálogo
               },
               child: Text(
                 'Cancelar',

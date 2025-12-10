@@ -121,7 +121,7 @@ class _SplashScreenState extends State<SplashScreen>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   // Animación Lottie de la lámpara (Diya)
-                  Container(
+                  SizedBox(
                     width: 300,
                     height: 300,
                     child: Lottie.asset(

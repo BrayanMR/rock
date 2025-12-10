@@ -6,6 +6,15 @@ import 'package:google_fonts/google_fonts.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized(); // Asegúrate de inicializar los bindings de Flutter antes de Firebase
+
+  // Configurar error handler global
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    // Log del error
+    print('🔴 Flutter Error: ${details.exception}');
+    print('Stack: ${details.stack}');
+  };
+
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   ); // Inicializa Firebase con las opciones predeterminadas

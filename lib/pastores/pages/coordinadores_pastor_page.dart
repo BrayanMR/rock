@@ -1,8 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'coordinador_perfil_page.dart';
-import 'anadir_coordinador_page.dart';
 import '../../widgets/custom_alerts.dart';
 
 class CoordinadoresPastorPage extends StatefulWidget {
@@ -74,7 +73,8 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
       });
 
       if (mounted) {
-        CustomAlerts.showSnackBar(context,
+        CustomAlerts.showSnackBar(
+          context,
           message: 'Error al cargar coordinadores: $e',
           type: AlertType.error,
         );
@@ -104,102 +104,6 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
   }
 
   // Marcar o desmarcar asistencia
-  Future<void> _saveAsistencia(String uid, bool presente) async {
-    try {
-      String fechaStr =
-          "${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}";
-
-      if (presente) {
-        // Agregar asistencia
-        await _firestore.collection('asistencias').add({
-          'uid': uid,
-          'fecha': fechaStr,
-          'tipo': 'coordinador',
-          'timestamp': FieldValue.serverTimestamp(),
-          'marcadoPor': 'pastor', // Identificar quién marcó la asistencia
-        });
-      } else {
-        // Remover asistencia
-        QuerySnapshot asistenciaSnapshot =
-            await _firestore
-                .collection('asistencias')
-                .where('uid', isEqualTo: uid)
-                .where('fecha', isEqualTo: fechaStr)
-                .where('tipo', isEqualTo: 'coordinador')
-                .get();
-
-        for (var doc in asistenciaSnapshot.docs) {
-          await doc.reference.delete();
-        }
-      }
-    } catch (e) {
-      print('Error guardando asistencia: $e');
-      if (mounted) {
-        CustomAlerts.showSnackBar(context,
-          message: 'Error al guardar asistencia: $e',
-          type: AlertType.error,
-        );
-      }
-    }
-  }
-
-  // Guardar un resumen de asistencia del día
-  Future<void> _guardarResumenAsistencia() async {
-    try {
-      String fechaStr =
-          "${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}";
-
-      // Verificar si ya existe un resumen para esta fecha
-      QuerySnapshot existingResumen =
-          await _firestore
-              .collection('resumenes_asistencia')
-              .where('fecha', isEqualTo: fechaStr)
-              .where('tipo', isEqualTo: 'coordinadores')
-              .get();
-
-      // Crear datos del resumen
-      Map<String, dynamic> resumen = {
-        'fecha': fechaStr,
-        'tipo': 'coordinadores',
-        'totalCoordinadores': coordinadores.length,
-        'presentes': _presentesCount,
-        'ausentes': coordinadores.length - _presentesCount,
-        'porcentajeAsistencia':
-            coordinadores.isEmpty
-                ? 0.0
-                : (_presentesCount / coordinadores.length) * 100,
-        'timestamp': FieldValue.serverTimestamp(),
-        'creadoPor': 'pastor',
-      };
-
-      String mensaje;
-      if (existingResumen.docs.isNotEmpty) {
-        // Actualizar el resumen existente
-        DocumentReference docRef = existingResumen.docs.first.reference;
-        await docRef.update(resumen);
-        mensaje = 'Resumen de asistencia actualizado exitosamente';
-      } else {
-        // Crear nuevo resumen
-        await _firestore.collection('resumenes_asistencia').add(resumen);
-        mensaje = 'Resumen de asistencia guardado exitosamente';
-      }
-
-      if (mounted) {
-        CustomAlerts.showSnackBar(context,
-          message: mensaje,
-          type: AlertType.success,
-        );
-      }
-    } catch (e) {
-      print('Error guardando resumen: $e');
-      if (mounted) {
-        CustomAlerts.showSnackBar(context,
-          message: 'Error al guardar resumen: $e',
-          type: AlertType.error,
-        );
-      }
-    }
-  }
 
   List<Map<String, dynamic>> get _filteredCoordinadores {
     if (searchController.text.isEmpty) {
@@ -220,70 +124,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
   }
 
   void _toggleAsistencia(int index) async {
-    List<Map<String, dynamic>> filtered = _filteredCoordinadores;
-    // Encontrar el coordinador original en la lista completa
-    int originalIndex = coordinadores.indexWhere(
-      (coord) => coord['uid'] == filtered[index]['uid'],
-    );
-
-    if (originalIndex != -1) {
-      String uid = coordinadores[originalIndex]['uid'];
-      bool nuevoEstado = !coordinadores[originalIndex]['presente'];
-
-      // Actualizar localmente primero para respuesta inmediata
-      setState(() {
-        coordinadores[originalIndex]['presente'] = nuevoEstado;
-      });
-
-      // Guardar en Firebase
-      await _saveAsistencia(uid, nuevoEstado);
-
-      // Mostrar feedback al usuario
-      if (mounted) {
-        CustomAlerts.showSnackBar(context,
-          message:
-              nuevoEstado
-                  ? 'Asistencia marcada para ${coordinadores[originalIndex]['nombre']}'
-                  : 'Asistencia removida para ${coordinadores[originalIndex]['nombre']}',
-          type: nuevoEstado ? AlertType.success : AlertType.warning,
-        );
-      }
-    }
-  }
-
-  void _showDatePicker() async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: Color(0xFFE0F038),
-              onPrimary: Color(0xFF2C2F3A),
-              surface: Color(0xFF393F49),
-              onSurface: Colors.white,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null && picked != selectedDate) {
-      setState(() {
-        selectedDate = picked;
-      });
-
-      // Recargar coordinadores con asistencia para la nueva fecha
-      _loadCoordinadores();
-    }
-  }
-
-  int get _presentesCount {
-    return coordinadores.where((coord) => coord['presente'] == true).length;
+    // No hacer nada - solo mostrar perfil
   }
 
   @override
@@ -380,94 +221,6 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
           ),
           const SizedBox(height: 15),
 
-          // Fecha y estadísticas
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: const Color(0xFF393F49),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.calendar_today,
-                          color: Color(0xFFE0F038),
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Fecha: ${selectedDate.day}/${selectedDate.month}/${selectedDate.year}',
-                          style: GoogleFonts.poppins(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.people,
-                          color: Color(0xFFE0F038),
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Presentes: $_presentesCount de ${coordinadores.length}',
-                          style: GoogleFonts.poppins(
-                            color: const Color(0xFFE0F038),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE0F038),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: GestureDetector(
-                    onTap: _guardarResumenAsistencia,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.save,
-                          color: Color(0xFF2C2F3A),
-                          size: 16,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Guardar',
-                          style: GoogleFonts.poppins(
-                            color: const Color(0xFF2C2F3A),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
           // Contador y botones
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -499,35 +252,6 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    GestureDetector(
-                      onTap: () async {
-                        // Navegar a la página de añadir coordinador
-                        final result = await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const AnadirCoordinadorPage(),
-                          ),
-                        );
-
-                        // Si se creó un coordinador, refrescar la lista
-                        if (result != null) {
-                          _loadCoordinadores();
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF393F49),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.add,
-                          color: Color(0xFFE0F038),
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () {
                         // Recargar coordinadores desde Firebase
@@ -569,25 +293,6 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                               isGridView
                                   ? const Color(0xFF2C2F3A)
                                   : const Color(0xFFE0F038),
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () {
-                        // Crear nueva fecha de asistencia
-                        _showDatePicker();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF393F49),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.calendar_today,
-                          color: Color(0xFFE0F038),
                           size: 20,
                         ),
                       ),
@@ -721,7 +426,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
           border:
               presente
                   ? Border.all(color: const Color(0xFF4CAF50), width: 2)
-                  : Border.all(color: Colors.red, width: 2),
+                  : Border.all(color: const Color(0xFF757575), width: 2),
           boxShadow:
               presente
                   ? [
@@ -733,7 +438,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                   ]
                   : [
                     BoxShadow(
-                      color: Colors.red.withOpacity(0.3),
+                      color: const Color(0xFF757575).withOpacity(0.3),
                       blurRadius: 8,
                       offset: const Offset(0, 2),
                     ),
@@ -792,7 +497,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                         child: Text(
                           '${coordinador['nombre']} ${coordinador['apellido']}',
                           style: GoogleFonts.poppins(
-                            fontSize: 16,
+                            fontSize: 18,
                             fontWeight: FontWeight.bold,
                             color: Colors.white,
                           ),
@@ -893,7 +598,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
           border:
               presente
                   ? Border.all(color: const Color(0xFF4CAF50), width: 2)
-                  : Border.all(color: Colors.red, width: 2),
+                  : Border.all(color: const Color(0xFF757575), width: 2),
           boxShadow:
               presente
                   ? [
@@ -905,7 +610,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                   ]
                   : [
                     BoxShadow(
-                      color: Colors.red.withOpacity(0.3),
+                      color: const Color(0xFF757575).withOpacity(0.3),
                       blurRadius: 8,
                       offset: const Offset(0, 2),
                     ),
@@ -968,7 +673,7 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
                           child: Text(
                             '${coordinador['nombre']} ${coordinador['apellido']}',
                             style: GoogleFonts.poppins(
-                              fontSize: 11,
+                              fontSize: 13,
                               fontWeight: FontWeight.bold,
                               color: Colors.white,
                             ),
@@ -1036,60 +741,30 @@ class _CoordinadoresPastorPageState extends State<CoordinadoresPastorPage> {
               ),
               const SizedBox(height: 4),
 
-              // Fila con estado de asistencia y botón de perfil
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Estado de asistencia
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+              // Botón de perfil
+              GestureDetector(
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (context) =>
+                              CoordinadorPerfilPage(coordinador: coordinador),
                     ),
-                    decoration: BoxDecoration(
-                      color:
-                          presente
-                              ? const Color(0xFF4CAF50).withOpacity(0.2)
-                              : Colors.red.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      presente ? 'PRESENTE' : 'AUSENTE',
-                      style: GoogleFonts.poppins(
-                        fontSize: 7,
-                        fontWeight: FontWeight.bold,
-                        color: presente ? const Color(0xFF4CAF50) : Colors.red,
-                      ),
-                    ),
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE0F038).withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-
-                  // Botón de perfil
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder:
-                              (context) => CoordinadorPerfilPage(
-                                coordinador: coordinador,
-                              ),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE0F038).withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Icon(
-                        Icons.person_outline,
-                        color: const Color(0xFFE0F038),
-                        size: 14,
-                      ),
-                    ),
+                  child: Icon(
+                    Icons.person_outline,
+                    color: const Color(0xFFE0F038),
+                    size: 14,
                   ),
-                ],
+                ),
               ),
             ],
           ),

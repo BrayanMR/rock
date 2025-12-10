@@ -26,12 +26,33 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
   int notificationCount = 0;
   StreamSubscription<QuerySnapshot>? _solicitudesStream;
 
+  // Variables para estadísticas
+  Map<String, Map<String, int>> estadisticasPorMinisterio = {};
+  int totalPresentes = 0;
+  int totalAusentes = 0;
+  bool _loadingStats = true;
+  DateTime fechaSeleccionada = DateTime.now();
+
   @override
   void initState() {
     super.initState();
+    // Establecer fecha inicial como el viernes más reciente
+    DateTime hoy = DateTime.now();
+    if (hoy.weekday == 5) {
+      // Si hoy es viernes, usar hoy
+      fechaSeleccionada = hoy;
+    } else if (hoy.weekday < 5) {
+      // Si estamos antes del viernes, usar el viernes anterior
+      fechaSeleccionada = hoy.subtract(Duration(days: hoy.weekday + 2));
+    } else {
+      // Si estamos después del viernes, usar el viernes de esta semana
+      fechaSeleccionada = hoy.subtract(Duration(days: hoy.weekday - 5));
+    }
+
     _loadUserData();
     _loadPendingRequests();
     _setupRealTimeSolicitudes();
+    _cargarEstadisticas();
   }
 
   @override
@@ -126,14 +147,81 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
         );
   }
 
+  // Cargar estadísticas de asistencia por ministerio
+  Future<void> _cargarEstadisticas() async {
+    try {
+      setState(() {
+        _loadingStats = true;
+      });
+
+      String fechaStr =
+          '${fechaSeleccionada.year}-${fechaSeleccionada.month.toString().padLeft(2, '0')}-${fechaSeleccionada.day.toString().padLeft(2, '0')}';
+
+      // Obtener todas las asistencias de la fecha seleccionada
+      final asistenciasSnapshot =
+          await _firestore
+              .collection('asistencias')
+              .where('fecha', isEqualTo: fechaStr)
+              .where('tipo', isEqualTo: 'roca')
+              .get();
+
+      // Obtener todas las rocas para contar totales por ministerio
+      final rocasSnapshot =
+          await _firestore
+              .collection('users')
+              .where('rol', isEqualTo: 'roca')
+              .get();
+
+      // Procesar datos
+      Map<String, Map<String, int>> stats = {};
+      int presentes = 0;
+      int ausentes = 0;
+
+      // Agrupar rocas por ministerio
+      for (var rocaDoc in rocasSnapshot.docs) {
+        String ministerio = rocaDoc['ministerio'] ?? 'Sin ministerio';
+        String uid = rocaDoc.id;
+
+        if (!stats.containsKey(ministerio)) {
+          stats[ministerio] = {'presentes': 0, 'ausentes': 0};
+        }
+
+        // Verificar si la roca tiene asistencia registrada
+        bool estaPresente = asistenciasSnapshot.docs.any(
+          (doc) => doc['uid'] == uid,
+        );
+
+        if (estaPresente) {
+          stats[ministerio]!['presentes'] =
+              stats[ministerio]!['presentes']! + 1;
+          presentes++;
+        } else {
+          stats[ministerio]!['ausentes'] = stats[ministerio]!['ausentes']! + 1;
+          ausentes++;
+        }
+      }
+
+      setState(() {
+        estadisticasPorMinisterio = stats;
+        totalPresentes = presentes;
+        totalAusentes = ausentes;
+        _loadingStats = false;
+      });
+
+      print(
+        '✅ Estadísticas cargadas: $presentes presentes, $ausentes ausentes',
+      );
+    } catch (e) {
+      print('❌ Error cargando estadísticas: $e');
+      setState(() {
+        _loadingStats = false;
+      });
+    }
+  }
+
   Widget _buildHomePage() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        20,
-        40,
-        20,
-        120,
-      ), // Aumentado de 20 a 40 el padding superior
+      padding: const EdgeInsets.fromLTRB(20, 40, 20, 120),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -143,28 +231,20 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
               Expanded(
                 child: GestureDetector(
                   onTap: () {
-                    // Navegar al perfil al tocar el área del saludo
-                    setState(() => _currentIndex = 3); // Índice 3 será perfil
+                    setState(() => _currentIndex = 3);
                   },
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // Calcular tamaños de fuente basados en el ancho disponible (aumentados)
-                      double baseFontSize =
-                          constraints.maxWidth *
-                          0.095; // Aumentado de 0.08 a 0.095
-                      double titleFontSize = baseFontSize.clamp(
-                        28.0,
-                        46.0,
-                      ); // Aumentado de 24-40 a 28-46
+                      double baseFontSize = constraints.maxWidth * 0.095;
+                      double titleFontSize = baseFontSize.clamp(28.0, 46.0);
                       double subtitleFontSize = (titleFontSize * 0.5).clamp(
                         14.0,
                         20.0,
-                      ); // Aumentado de 12-18 a 14-20
+                      );
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // HOLA
                           Text(
                             'HOLA',
                             style: GoogleFonts.poppins(
@@ -174,9 +254,7 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
                               height: 0.9,
                             ),
                           ),
-                          // Pequeño espacio controlado
                           SizedBox(height: titleFontSize * 0.05),
-                          // Nombre con padding responsivo
                           Padding(
                             padding: EdgeInsets.only(left: titleFontSize * 0.6),
                             child: Text(
@@ -191,9 +269,7 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
                               maxLines: 1,
                             ),
                           ),
-                          // Pequeño espacio controlado
                           SizedBox(height: titleFontSize * 0.05),
-                          // Pastor con padding responsivo mayor
                           Padding(
                             padding: EdgeInsets.only(left: titleFontSize * 2.8),
                             child: Text(
@@ -271,6 +347,314 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 30),
+          // Sección de estadísticas
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Estadísticas de Hoy',
+                      style: GoogleFonts.poppins(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => _cargarEstadisticas(),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF393F49),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: const Color(0xFFE0F038).withOpacity(0.3),
+                          width: 1,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.refresh,
+                        color: Color(0xFFE0F038),
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          _buildEstadisticasSection(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEstadisticasSection() {
+    if (_loadingStats) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: const Color(0xFF393F49),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Center(
+          child: CircularProgressIndicator(color: Color(0xFFE0F038)),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        // Resumen general
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF393F49), Color(0xFF2A2D3A)],
+            ),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: const Color(0xFFE0F038).withOpacity(0.3),
+              width: 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildResumenCard(
+                      'Presentes',
+                      totalPresentes.toString(),
+                      Icons.check_circle,
+                      const Color(0xFF4CAF50),
+                    ),
+                  ),
+                  const SizedBox(width: 15),
+                  Expanded(
+                    child: _buildResumenCard(
+                      'Ausentes',
+                      totalAusentes.toString(),
+                      Icons.cancel,
+                      Colors.red,
+                    ),
+                  ),
+                  const SizedBox(width: 15),
+                  Expanded(
+                    child: _buildResumenCard(
+                      'Total',
+                      (totalPresentes + totalAusentes).toString(),
+                      Icons.group,
+                      const Color(0xFFE0F038),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 15),
+        // Estadísticas por ministerio
+        if (estadisticasPorMinisterio.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFF393F49),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: Colors.grey.withOpacity(0.3), width: 1),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.bar_chart,
+                      color: Color(0xFFE0F038),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Por Ministerio',
+                      style: GoogleFonts.poppins(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 15),
+                ...estadisticasPorMinisterio.entries.map((entry) {
+                  final ministerio = entry.key;
+                  final stats = entry.value;
+                  final presentes = stats['presentes'] ?? 0;
+                  final ausentes = stats['ausentes'] ?? 0;
+                  final total = presentes + ausentes;
+                  final porcentaje =
+                      total > 0 ? (presentes / total * 100).round() : 0;
+
+                  return _buildMinisterioCard(
+                    ministerio,
+                    presentes,
+                    ausentes,
+                    porcentaje,
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildResumenCard(
+    String title,
+    String value,
+    IconData icon,
+    Color color,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(0.3), width: 1),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: GoogleFonts.poppins(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          Text(
+            title,
+            style: GoogleFonts.poppins(fontSize: 12, color: Colors.white70),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMinisterioCard(
+    String ministerio,
+    int presentes,
+    int ausentes,
+    int porcentaje,
+  ) {
+    final total = presentes + ausentes;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2A2D3A),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.withOpacity(0.2), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  ministerio,
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              Text(
+                '$porcentaje%',
+                style: GoogleFonts.poppins(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFFE0F038),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(
+                Icons.check_circle,
+                size: 16,
+                color: const Color(0xFF4CAF50),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$presentes',
+                style: GoogleFonts.poppins(
+                  fontSize: 12,
+                  color: const Color(0xFF4CAF50),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 15),
+              Icon(Icons.cancel, size: 16, color: Colors.red),
+              const SizedBox(width: 4),
+              Text(
+                '$ausentes',
+                style: GoogleFonts.poppins(
+                  fontSize: 12,
+                  color: Colors.red,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 15),
+              Icon(Icons.group, size: 16, color: Colors.white70),
+              const SizedBox(width: 4),
+              Text(
+                '$total',
+                style: GoogleFonts.poppins(
+                  fontSize: 12,
+                  color: Colors.white70,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            height: 6,
+            decoration: BoxDecoration(
+              color: Colors.grey.withOpacity(0.3),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: total > 0 ? presentes / total : 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4CAF50),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -819,7 +1203,7 @@ class _HomePastorState extends State<HomePastor> with TickerProviderStateMixin {
             colors: [Color(0xFF2C2F3A), Color(0xFF2C2F3A)],
           ),
         ),
-        child: pages[_currentIndex],
+        child: IndexedStack(index: _currentIndex, children: pages),
       ),
       extendBody: true,
       bottomNavigationBar: Container(

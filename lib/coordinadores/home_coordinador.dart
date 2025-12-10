@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dart:async';
 import '../services/auth_service.dart';
+import '../services/realtime_stats_service.dart';
 import 'pages/perfil_coordinador_page.dart';
 import 'pages/mi_roca_page.dart';
 import 'pages/rocas_coordinador_page.dart';
@@ -17,6 +18,7 @@ class HomeCoordinador extends StatefulWidget {
 class _HomeCoordinadorState extends State<HomeCoordinador>
     with TickerProviderStateMixin {
   final AuthService _authService = AuthService();
+  final RealTimeStatsService _statsService = RealTimeStatsService();
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   Map<String, dynamic>? userData;
   int _currentIndex = 0;
@@ -26,7 +28,7 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
   int totalPresentes = 0;
   int totalAusentes = 0;
   bool _loadingStats = true;
-  StreamSubscription<QuerySnapshot>? _asistenciasStream;
+  StreamSubscription<Map<String, dynamic>>? _estadisticasSubscription;
   DateTime fechaSeleccionada = DateTime.now();
 
   @override
@@ -46,13 +48,14 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
     }
 
     _loadUserData();
-    // Cargar datos de forma más segura
-    _loadEstadisticas();
+    // Inicializar sistema optimizado de tiempo real
+    _inicializarTiempoRealOptimizado();
   }
 
   @override
   void dispose() {
-    _asistenciasStream?.cancel();
+    _estadisticasSubscription?.cancel();
+    _statsService.dispose();
     super.dispose();
   }
 
@@ -65,101 +68,142 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
     });
   }
 
-  Future<void> _loadEstadisticas() async {
+  /// Inicializar sistema optimizado de tiempo real
+  Future<void> _inicializarTiempoRealOptimizado() async {
+    setState(() {
+      _loadingStats = true;
+    });
+
+    // Suscribirse a las actualizaciones de estadísticas
+    _estadisticasSubscription = _statsService.estadisticasStream.listen(
+      (estadisticas) {
+        if (mounted) {
+          setState(() {
+            estadisticasPorMinisterio = estadisticas['porMinisterio'];
+            totalPresentes = estadisticas['presentes'];
+            totalAusentes = estadisticas['ausentes'];
+            _loadingStats = false;
+          });
+        }
+        print(
+          '✅ UI actualizada: ${estadisticas['presentes']} presentes, ${estadisticas['ausentes']} ausentes',
+        );
+      },
+      onError: (error) {
+        print('❌ Error en estadísticas stream: $error');
+        if (mounted) {
+          setState(() {
+            _loadingStats = false;
+          });
+        }
+      },
+    );
+
+    // Inicializar el servicio de estadísticas
+    await _statsService.inicializar(fechaSeleccionada);
+  }
+
+  /// Cambiar fecha y reconfigurar tiempo real
+  Future<void> _cambiarFecha(DateTime nuevaFecha) async {
+    setState(() {
+      fechaSeleccionada = nuevaFecha;
+      _loadingStats = true;
+    });
+
+    // Reinicializar el servicio de estadísticas con la nueva fecha
+    await _statsService.inicializar(fechaSeleccionada);
+  }
+
+  /// Verificar si la fecha seleccionada es la fecha actual
+  bool _esFechaActual() {
+    final hoy = DateTime.now();
+    return fechaSeleccionada.year == hoy.year &&
+        fechaSeleccionada.month == hoy.month &&
+        fechaSeleccionada.day == hoy.day;
+  }
+
+  /// Recargar estadísticas manualmente (para botón de refresh)
+  Future<void> _recargarEstadisticas() async {
+    setState(() {
+      _loadingStats = true;
+    });
+    // Reinicializar servicio para forzar actualización
+    await _statsService.inicializar(fechaSeleccionada);
+  }
+
+  /// Obtener información de asistencia de rocas del coordinador
+  Future<Map<String, Map<String, int>>>
+  _obtenerAsistenciaRocasPorMinisterio() async {
     try {
-      setState(() {
-        _loadingStats = true;
-      });
+      String fechaStr =
+          "${fechaSeleccionada.year}-${fechaSeleccionada.month.toString().padLeft(2, '0')}-${fechaSeleccionada.day.toString().padLeft(2, '0')}";
+      String? nombreCoordinador = userData?['nombre'];
 
-      final fechaHoy = _formatDate(fechaSeleccionada);
-      print('🔍 Buscando estadísticas para la fecha: $fechaHoy');
+      if (nombreCoordinador == null) {
+        return {};
+      }
 
-      // Cargar rocas
-      final rocasSnapshot =
+      // Obtener todas las rocas que tienen este coordinador como líder
+      QuerySnapshot rocasSnapshot =
           await _firestore
               .collection('users')
               .where('rol', isEqualTo: 'roca')
+              .where('liderDirecto', isEqualTo: nombreCoordinador)
               .get();
 
-      Map<String, Map<String, dynamic>> rocasData = {};
-      for (var doc in rocasSnapshot.docs) {
-        rocasData[doc.id] = doc.data();
+      Map<String, Map<String, int>> asistenciaPorMinisterio = {};
+
+      // Agrupar por ministerio
+      for (var rocaDoc in rocasSnapshot.docs) {
+        String ministerio = rocaDoc['ministerio'] ?? 'Sin ministerio';
+
+        if (!asistenciaPorMinisterio.containsKey(ministerio)) {
+          asistenciaPorMinisterio[ministerio] = {'total': 0, 'presentes': 0};
+        }
+
+        asistenciaPorMinisterio[ministerio]!['total'] =
+            (asistenciaPorMinisterio[ministerio]!['total'] ?? 0) + 1;
+
+        // Contar si esta roca asistió
+        QuerySnapshot asistenciaSnapshot =
+            await _firestore
+                .collection('asistencias')
+                .where('uid', isEqualTo: rocaDoc.id)
+                .where('fecha', isEqualTo: fechaStr)
+                .where('tipo', isEqualTo: 'roca')
+                .get();
+
+        if (asistenciaSnapshot.docs.isNotEmpty) {
+          asistenciaPorMinisterio[ministerio]!['presentes'] =
+              (asistenciaPorMinisterio[ministerio]!['presentes'] ?? 0) + 1;
+        }
       }
 
-      // Cargar asistencias
-      final asistenciasSnapshot =
-          await _firestore
-              .collection('asistencias')
-              .where('fecha', isEqualTo: fechaHoy)
-              .where('tipo', isEqualTo: 'roca')
-              .get();
-
-      Set<String> asistenciasSet = {};
-      for (var doc in asistenciasSnapshot.docs) {
-        final data = doc.data();
-        asistenciasSet.add(data['uid']);
-      }
-
-      // Calcular estadísticas
-      final estadisticas = _calcularEstadisticasOptimizado(
-        rocasData,
-        asistenciasSet,
-      );
-
-      setState(() {
-        estadisticasPorMinisterio = estadisticas['porMinisterio'];
-        totalPresentes = estadisticas['presentes'];
-        totalAusentes = estadisticas['ausentes'];
-        _loadingStats = false;
+      print('🔍 DEBUG ASISTENCIA:');
+      print('   📅 Fecha: $fechaStr');
+      print('   👤 Coordinador: $nombreCoordinador');
+      print('   📊 Total rocas: ${rocasSnapshot.docs.length}');
+      print('   🏢 Ministerios: ${asistenciaPorMinisterio.keys.toList()}');
+      asistenciaPorMinisterio.forEach((min, data) {
+        double pct =
+            data['total']! > 0
+                ? (data['presentes']! / data['total']! * 100)
+                : 0;
+        print(
+          '      • $min: ${data['presentes']}/${data['total']} = ${pct.toStringAsFixed(0)}%',
+        );
       });
 
-      print(
-        '✅ Estadísticas cargadas: $totalPresentes presentes, $totalAusentes ausentes',
-      );
+      return asistenciaPorMinisterio;
     } catch (e) {
-      print('❌ Error cargando estadísticas: $e');
-      setState(() {
-        _loadingStats = false;
-      });
+      print('Error obteniendo asistencia de rocas por ministerio: $e');
+      return {};
     }
-  }
-
-  // Método optimizado para calcular estadísticas
-  Map<String, dynamic> _calcularEstadisticasOptimizado(
-    Map<String, Map<String, dynamic>> rocasData,
-    Set<String> asistenciasSet,
-  ) {
-    Map<String, Map<String, int>> tempStats = {};
-    int presentes = 0;
-    int ausentes = 0;
-
-    for (var entry in rocasData.entries) {
-      final uid = entry.key;
-      final data = entry.value;
-      final ministerio = data['ministerio'] ?? 'Sin ministerio';
-      final presente = asistenciasSet.contains(uid);
-
-      if (presente) {
-        presentes++;
-      } else {
-        ausentes++;
-      }
-
-      tempStats[ministerio] ??= {'presentes': 0, 'ausentes': 0};
-      tempStats[ministerio]![presente ? 'presentes' : 'ausentes'] =
-          (tempStats[ministerio]![presente ? 'presentes' : 'ausentes']!) + 1;
-    }
-
-    return {
-      'porMinisterio': tempStats,
-      'presentes': presentes,
-      'ausentes': ausentes,
-    };
   }
 
   // Formatear fecha de manera consistente
   String _formatDate(DateTime date) {
-    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    return '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
   }
 
   // Widget skeleton para loading rápido
@@ -196,37 +240,6 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
     );
   }
 
-  void _setupRealTimeUpdates() {
-    final fechaHoy = _formatDate(fechaSeleccionada);
-
-    // Cancelar stream anterior si existe
-    _asistenciasStream?.cancel();
-
-    // Solo configurar updates en tiempo real si es el día actual
-    if (_esFechaActual()) {
-      print('🔄 Configurando updates en tiempo real para: $fechaHoy');
-      _asistenciasStream = _firestore
-          .collection('asistencias')
-          .where('fecha', isEqualTo: fechaHoy)
-          .where('tipo', isEqualTo: 'roca')
-          .snapshots()
-          .listen((snapshot) {
-            print('📡 Update en tiempo real recibido');
-            // Recargar estadísticas cuando hay cambios
-            _loadEstadisticas();
-          });
-    } else {
-      print('📅 Sin updates en tiempo real para fechas históricas');
-    }
-  }
-
-  bool _esFechaActual() {
-    final hoy = DateTime.now();
-    return fechaSeleccionada.year == hoy.year &&
-        fechaSeleccionada.month == hoy.month &&
-        fechaSeleccionada.day == hoy.day;
-  }
-
   Future<void> _seleccionarFecha() async {
     final DateTime? fechaPicked = await showDatePicker(
       context: context,
@@ -255,13 +268,8 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
     );
 
     if (fechaPicked != null) {
-      setState(() {
-        fechaSeleccionada = fechaPicked;
-      });
-
-      // Cargar estadísticas siempre que se seleccione una fecha
-      await _loadEstadisticas();
-      _setupRealTimeUpdates();
+      // Usar la nueva función optimizada para cambiar fecha
+      await _cambiarFecha(fechaPicked);
 
       print(
         '📅 Fecha seleccionada cambiada a: ${_formatDate(fechaPicked)}',
@@ -429,7 +437,7 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
                   ),
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: () => _loadEstadisticas(),
+                    onTap: () => _recargarEstadisticas(),
                     child: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
@@ -453,6 +461,10 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
           ),
           const SizedBox(height: 15),
           _buildEstadisticasSection(),
+
+          // Widget de asistencia de rocas
+          const SizedBox(height: 20),
+          _buildAsistenciaRocasWidget(),
 
           // Navegación rápida de fechas
           if (!_esFechaActual()) ...[
@@ -812,6 +824,305 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
     );
   }
 
+  Widget _buildAsistenciaRocasWidget() {
+    return FutureBuilder<Map<String, Map<String, int>>>(
+      future: _obtenerAsistenciaRocasPorMinisterio(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFF393F49),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(
+                color: const Color(0xFFE0F038).withOpacity(0.3),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    color: Color(0xFFE0F038),
+                    strokeWidth: 2,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Cargando asistencia...',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        if (snapshot.hasError ||
+            snapshot.data == null ||
+            snapshot.data!.isEmpty) {
+          return SizedBox.shrink();
+        }
+
+        Map<String, Map<String, int>> asistenciaMinisterios = snapshot.data!;
+
+        // Ordenar ministerios por porcentaje de asistencia (mayor a menor)
+        List<MapEntry<String, Map<String, int>>> ministeriosOrdenados =
+            asistenciaMinisterios.entries.toList();
+
+        ministeriosOrdenados.sort((a, b) {
+          int totalA = a.value['total'] ?? 0;
+          int presentesA = a.value['presentes'] ?? 0;
+          double porcentajeA = totalA > 0 ? (presentesA / totalA * 100) : 0;
+
+          int totalB = b.value['total'] ?? 0;
+          int presentesB = b.value['presentes'] ?? 0;
+          double porcentajeB = totalB > 0 ? (presentesB / totalB * 100) : 0;
+
+          return porcentajeB.compareTo(porcentajeA); // Mayor a menor
+        });
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'Meta de Asistencia por Ministerio',
+                style: GoogleFonts.poppins(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: ministeriosOrdenados.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                String ministerio = ministeriosOrdenados[index].key;
+                int total = ministeriosOrdenados[index].value['total'] ?? 0;
+                int presentes =
+                    ministeriosOrdenados[index].value['presentes'] ?? 0;
+                bool esTop1 = index == 0;
+
+                // Calcular porcentaje
+                double porcentaje = total > 0 ? (presentes / total * 100) : 0;
+                Color colorAsistencia =
+                    porcentaje >= 80
+                        ? const Color(0xFFE0F038)
+                        : porcentaje >= 50
+                        ? Colors.orange
+                        : Colors.redAccent;
+
+                // Emoji según porcentaje
+                String emoji =
+                    porcentaje >= 80
+                        ? '🎯'
+                        : porcentaje >= 50
+                        ? '📈'
+                        : '⚠️';
+
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors:
+                          esTop1
+                              ? [
+                                const Color(0xFFE0F038).withOpacity(0.15),
+                                const Color(0xFFFDD835).withOpacity(0.1),
+                              ]
+                              : [
+                                const Color(0xFF393F49),
+                                const Color(0xFF2A2D3A),
+                              ],
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color:
+                          esTop1
+                              ? const Color(0xFFE0F038)
+                              : colorAsistencia.withOpacity(0.3),
+                      width: esTop1 ? 2 : 1,
+                    ),
+                    boxShadow:
+                        esTop1
+                            ? [
+                              BoxShadow(
+                                color: const Color(0xFFE0F038).withOpacity(0.2),
+                                blurRadius: 12,
+                                spreadRadius: 2,
+                              ),
+                            ]
+                            : [],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Encabezado con ministerio y emoji
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                // Corona para top 1
+                                if (esTop1)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: Text(
+                                      '👑',
+                                      style: const TextStyle(fontSize: 20),
+                                    ),
+                                  ),
+                                Text(
+                                  emoji,
+                                  style: const TextStyle(fontSize: 20),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        ministerio,
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 14,
+                                          fontWeight:
+                                              esTop1
+                                                  ? FontWeight.bold
+                                                  : FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (esTop1)
+                                        Text(
+                                          '⭐ TOP 1',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFFE0F038),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colorAsistencia.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: colorAsistencia.withOpacity(0.5),
+                                width: 1,
+                              ),
+                            ),
+                            child: Text(
+                              '${porcentaje.toStringAsFixed(0)}%',
+                              style: GoogleFonts.poppins(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: colorAsistencia,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Números de asistencia
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Presentes',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '$presentes',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                  color: colorAsistencia,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                'Meta',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '$total',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Barra de progreso
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: presentes / (total > 0 ? total : 1),
+                          minHeight: 8,
+                          backgroundColor: Colors.grey.withOpacity(0.3),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            colorAsistencia,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildNavegacionFechas() {
     return Container(
       padding: const EdgeInsets.all(15),
@@ -843,17 +1154,13 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
               // Solo mostrar botón "Hoy" si hoy es viernes
               if (DateTime.now().weekday == 5)
                 Expanded(
-                  child: _buildBotonFecha('Hoy', () {
-                    setState(() {
-                      fechaSeleccionada = DateTime.now();
-                    });
-                    _loadEstadisticas();
-                    _setupRealTimeUpdates();
+                  child: _buildBotonFecha('Hoy', () async {
+                    await _cambiarFecha(DateTime.now());
                   }),
                 ),
               if (DateTime.now().weekday == 5) const SizedBox(width: 8),
               Expanded(
-                child: _buildBotonFecha('Viernes Pasado', () {
+                child: _buildBotonFecha('Viernes Pasado', () async {
                   print('🔄 Botón Viernes Pasado presionado');
 
                   try {
@@ -884,13 +1191,8 @@ class _HomeCoordinadorState extends State<HomeCoordinador>
 
                     print('✅ Viernes calculado: ${_formatDate(viernesPasado)}');
 
-                    setState(() {
-                      fechaSeleccionada = viernesPasado;
-                    });
+                    await _cambiarFecha(viernesPasado);
 
-                    print('🔄 Llamando _loadEstadisticas...');
-                    _loadEstadisticas();
-                    _setupRealTimeUpdates();
                     print('✅ Función completada');
                   } catch (e) {
                     print('❌ Error en Viernes Pasado: $e');

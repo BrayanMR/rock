@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:async';
 
 class MiRocaPage extends StatefulWidget {
   const MiRocaPage({super.key});
@@ -16,11 +17,42 @@ class _MiRocaPageState extends State<MiRocaPage> {
   String coordinadorNombreCompleto = '';
   Map<String, bool> _asistenciasCache = {};
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  StreamSubscription<QuerySnapshot>? _asistenciasSub;
+  bool _updatingAttendance = false;
+  // Guard para escrituras locales recientes: evita revert inmediato
+  final Map<String, Timer> _pendingAttendanceTimers = {};
+
+  // Calcula el viernes "activo": si hoy es viernes usa hoy; si no, el viernes pasado.
+  DateTime _viernesActivo() {
+    final now = DateTime.now();
+    final diff = (now.weekday - DateTime.friday) % 7; // 0 si es viernes
+    return now.subtract(Duration(days: diff));
+  }
+
+  String _fechaViernesActivoString() {
+    final v = _viernesActivo();
+    return '${v.year}-${v.month.toString().padLeft(2, '0')}-${v.day.toString().padLeft(2, '0')}';
+  }
+
+  String _fechaViernesActivoMostrar() {
+    final v = _viernesActivo();
+    return '${v.day.toString().padLeft(2, '0')}-${v.month.toString().padLeft(2, '0')}-${v.year}';
+  }
 
   @override
   void initState() {
     super.initState();
     _loadMisRocas();
+  }
+
+  @override
+  void dispose() {
+    _asistenciasSub?.cancel();
+    // Cancelar timers pendientes
+    for (var t in _pendingAttendanceTimers.values) {
+      t.cancel();
+    }
+    super.dispose();
   }
 
   Future<void> _loadMisRocas() async {
@@ -111,17 +143,28 @@ class _MiRocaPageState extends State<MiRocaPage> {
 
           // Agregar estado de asistencia a cada roca
           for (var roca in rocasList) {
-            roca['presente'] = _asistenciasCache[roca['uid']] ?? false;
+            // Usar null para indicar estado DESCONOCIDO hasta que cargue la cache
+            final uid = roca['uid'];
+            roca['presente'] =
+                _asistenciasCache.containsKey(uid)
+                    ? _asistenciasCache[uid]
+                    : null;
           }
 
           print(
             '🎯 Total rocas encontradas para $coordinadorNombreCompleto: ${rocasList.length}',
           );
 
+          // Importante: primero actualizar el estado (para que misRocas no esté vacío)
+          // y luego iniciar el listener en tiempo real. Antes el listener se iniciaba
+          // cuando misRocas aún estaba vacío y no reaccionaba a cambios.
           setState(() {
             misRocas = rocasList;
             _isLoading = false;
           });
+
+          // Iniciar listener tiempo real para asistencias del viernes activo
+          _iniciarListenerAsistencias();
         } else {
           print('⚠️ No se encontró coordinador en colección users');
           setState(() {
@@ -139,14 +182,13 @@ class _MiRocaPageState extends State<MiRocaPage> {
 
   Future<void> _cargarAsistenciasDelDia() async {
     try {
-      final now = DateTime.now();
-      final fechaHoy =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final fechaHoy = _fechaViernesActivoString();
 
       final asistenciasQuery =
           await _firestore
               .collection('asistencias')
               .where('fecha', isEqualTo: fechaHoy)
+              .where('tipo', isEqualTo: 'roca')
               .get();
 
       Map<String, bool> tempAsistencias = {};
@@ -163,44 +205,113 @@ class _MiRocaPageState extends State<MiRocaPage> {
     }
   }
 
+  void _iniciarListenerAsistencias() {
+    _asistenciasSub?.cancel();
+    final fechaHoy = _fechaViernesActivoString();
+
+    _asistenciasSub = _firestore
+        .collection('asistencias')
+        .where('fecha', isEqualTo: fechaHoy)
+        .where('tipo', isEqualTo: 'roca')
+        .snapshots()
+        .listen((snap) {
+          final monitored = misRocas.map((r) => r['uid']).toSet();
+          // Construir set de presentes desde el snapshot actual (más robusto)
+          final presentesSnapshot = <String>{};
+          for (final doc in snap.docs) {
+            final data = doc.data();
+            final uid = data['uid'];
+            if (uid is String && monitored.contains(uid)) {
+              final presente = data['presente'];
+              // Si el campo falta o es true => presente (compatibilidad backwards)
+              if (presente == null || presente == true) {
+                presentesSnapshot.add(uid);
+              }
+            }
+          }
+
+          bool changed = false;
+          // Actualizar cada roca en memoria según el set recién calculado
+          for (int i = 0; i < misRocas.length; i++) {
+            final uid = misRocas[i]['uid'];
+            if (uid == null) continue;
+            final shouldBePresent = presentesSnapshot.contains(uid);
+            final current = misRocas[i]['presente'] == true;
+            // Si hay una escritura pendiente local para este uid y la snapshot
+            // aún no refleja la nueva asistencia, ignorar el revert por un breve periodo.
+            if (_pendingAttendanceTimers.containsKey(uid) && !shouldBePresent) {
+              continue;
+            }
+            if (current != shouldBePresent) {
+              misRocas[i]['presente'] = shouldBePresent;
+              if (shouldBePresent) {
+                _asistenciasCache[uid] = true;
+              } else {
+                _asistenciasCache.remove(uid);
+              }
+              changed = true;
+            }
+          }
+          if (changed && mounted) setState(() {});
+        });
+  }
+
   Future<void> _toggleAsistencia(int index) async {
+    if (_updatingAttendance) return; // evitar taps rápidos
     final roca = misRocas[index];
     final uid = roca['uid'];
     final presente = !(roca['presente'] ?? false);
 
     try {
-      final now = DateTime.now();
-      final fechaHoy =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final fechaHoy = _fechaViernesActivoString();
 
-      // Actualizar en Firestore
-      await _firestore.collection('asistencias').doc('${uid}_$fechaHoy').set({
-        'uid': uid,
-        'nombre': '${roca['nombre']} ${roca['apellido']}',
-        'fecha': fechaHoy,
-        'presente': presente,
-        'timestamp': FieldValue.serverTimestamp(),
-      });
+      _updatingAttendance = true;
 
-      // Actualizar caché local
-      setState(() {
-        _asistenciasCache[uid] = presente;
-        misRocas[index]['presente'] = presente;
-      });
+      final docRef = _firestore
+          .collection('asistencias')
+          .doc('${uid}_$fechaHoy');
+      if (presente) {
+        // Crear/actualizar doc presente
+        // Marcar pending para evitar revert inmediato por snapshot obsoleto
+        _pendingAttendanceTimers[uid]?.cancel();
+        _pendingAttendanceTimers[uid] = Timer(
+          const Duration(milliseconds: 900),
+          () {
+            _pendingAttendanceTimers.remove(uid);
+          },
+        );
+
+        await docRef.set({
+          'uid': uid,
+          'nombre': '${roca['nombre']} ${roca['apellido']}',
+          'fecha': fechaHoy,
+          'presente': true,
+          'tipo': 'roca',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        setState(() {
+          _asistenciasCache[uid] = true;
+          misRocas[index]['presente'] = true;
+        });
+      } else {
+        // Marcar pending para evitar revert inmediato por snapshot obsoleto
+        _pendingAttendanceTimers[uid]?.cancel();
+        _pendingAttendanceTimers[uid] = Timer(
+          const Duration(milliseconds: 900),
+          () {
+            _pendingAttendanceTimers.remove(uid);
+          },
+        );
+
+        // Eliminar doc para ausente (consistencia con conteo global)
+        await docRef.delete();
+        setState(() {
+          _asistenciasCache.remove(uid);
+          misRocas[index]['presente'] = false;
+        });
+      }
 
       // Mostrar feedback
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            presente
-                ? '✅ ${roca['nombre']} marcado como PRESENTE'
-                : '❌ ${roca['nombre']} marcado como AUSENTE',
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-          backgroundColor: presente ? Colors.green : Colors.red,
-          duration: const Duration(seconds: 2),
-        ),
-      );
     } catch (e) {
       print('Error al actualizar asistencia: $e');
       ScaffoldMessenger.of(context).showSnackBar(
@@ -209,6 +320,8 @@ class _MiRocaPageState extends State<MiRocaPage> {
           backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      _updatingAttendance = false;
     }
   }
 
@@ -515,7 +628,9 @@ class _MiRocaPageState extends State<MiRocaPage> {
   }
 
   Widget _buildRocaCard(Map<String, dynamic> roca, int index) {
-    bool presente = roca['presente'] ?? false;
+    final presenteState = roca['presente']; // true / false / null
+    final isPresent = presenteState == true;
+    final isUnknown = presenteState == null;
 
     return GestureDetector(
       onTap: () => _toggleAsistencia(index),
@@ -525,11 +640,21 @@ class _MiRocaPageState extends State<MiRocaPage> {
           color: const Color(0xFF393F49),
           borderRadius: BorderRadius.circular(15),
           border:
-              presente
+              isUnknown
+                  ? Border.all(color: Colors.grey.shade600, width: 2)
+                  : isPresent
                   ? Border.all(color: const Color(0xFFE0F038), width: 2)
                   : Border.all(color: Colors.red, width: 2),
           boxShadow:
-              presente
+              isUnknown
+                  ? [
+                    BoxShadow(
+                      color: Colors.grey.withOpacity(0.2),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                  : isPresent
                   ? [
                     BoxShadow(
                       color: const Color(0xFFE0F038).withOpacity(0.3),
@@ -571,7 +696,7 @@ class _MiRocaPageState extends State<MiRocaPage> {
                       ),
                     ),
                   ),
-                  if (presente)
+                  if (isPresent)
                     Positioned(
                       right: 0,
                       top: 0,
@@ -693,17 +818,24 @@ class _MiRocaPageState extends State<MiRocaPage> {
                     ),
                     decoration: BoxDecoration(
                       color:
-                          presente
+                          isUnknown
+                              ? Colors.grey.withOpacity(0.15)
+                              : isPresent
                               ? const Color(0xFFE0F038).withOpacity(0.2)
                               : Colors.red.withOpacity(0.2),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      presente ? 'PRESENTE' : 'AUSENTE',
+                      isUnknown ? '—' : (isPresent ? 'PRESENTE' : 'AUSENTE'),
                       style: GoogleFonts.poppins(
                         fontSize: 7,
                         fontWeight: FontWeight.bold,
-                        color: presente ? const Color(0xFFE0F038) : Colors.red,
+                        color:
+                            isUnknown
+                                ? Colors.grey
+                                : isPresent
+                                ? const Color(0xFFE0F038)
+                                : Colors.red,
                       ),
                     ),
                   ),
